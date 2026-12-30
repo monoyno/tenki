@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="そら暦">
+<title>そら暦</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden}
+body{font-family:"Avenir Next","Hiragino Sans",sans-serif;color:#fff;background:#1d4e89;-webkit-user-select:none;user-select:none;text-shadow:0 1px 4px rgba(0,0,0,.35)}
+#sky,#fx{position:fixed;top:0;left:0;width:100%;height:100%}
+main{position:relative;height:100%;display:flex;padding:14px max(18px,env(safe-area-inset-left));gap:18px}
+section{flex:1;display:flex;flex-direction:column;justify-content:space-between;min-width:0}
+#date{font-size:19px;font-weight:600}
+#holiday{color:#ffd9d9;font-size:14px;min-height:18px}
+#clock{font-size:92px;font-weight:200;line-height:1;font-variant-numeric:tabular-nums}
+#now{font-size:22px}
+#place{font-size:12px;opacity:.85}
+table{width:100%;border-collapse:collapse;text-align:center;font-size:14px}
+caption{font-size:15px;font-weight:600;padding-bottom:4px}
+th,td{height:25px;font-weight:500}
+.sun{color:#ffc4c4}.sat{color:#c4e0ff}
+td span{display:inline-block;width:25px;line-height:25px;border-radius:50%}
+.today span{background:#fff;color:#14233b;text-shadow:none;font-weight:700}
+#week{display:flex;justify-content:space-between;text-align:center;font-size:12px;border-top:1px solid rgba(255,255,255,.4);padding-top:7px}
+#week b{display:block;font-size:22px;font-weight:400}
+@media (orientation:portrait){
+main{flex-direction:column;padding-top:max(30px,env(safe-area-inset-top))}
+#clock{font-size:108px}th,td{height:38px}
+}
+</style>
+</head>
+<body>
+<div id="sky"></div><canvas id="fx"></canvas>
+<main>
+<section>
+  <div><div id="date"></div><div id="holiday"></div></div>
+  <div id="clock"></div>
+  <div><div id="now">天気を取得中…</div><div id="place"></div></div>
+</section>
+<section><table id="cal"></table><div id="week"></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id), W='日月火水木金土';
+let pos={lat:35.607,lon:140.106,name:'千葉市'}, data=null, holidays={}, kind='clear', preview=-1, lastDay='';
+const load=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const icons={clear:'☀️',cloud:'☁️',fog:'🌫️',rain:'🌧️',snow:'❄️',thunder:'⛈️'};
+const names={clear:'晴れ',cloud:'くもり',fog:'霧',rain:'雨',snow:'雪',thunder:'雷雨'};
+const toKind=c=>c<=1?'clear':c<=3?'cloud':c<=48?'fog':(c>=71&&c<=77)||c===85||c===86?'snow':c>=95?'thunder':'rain';
+const skies={dawn:['#3b4a7a','#e8907a'],day:['#1565b8','#5fb0e5'],dusk:['#3a2c6b','#d9644a'],night:['#050a1f','#1c2b54']};
+const grey={dawn:['#474c5e','#8d7f86'],day:['#4d6176','#8496a8'],dusk:['#3d3a4e','#7d646c'],night:['#0b0f18','#262d3b']};
+
+function phase(){
+  const n=Date.now(), d=new Date(), i=data?data.daily.time.indexOf(key(d)):-1;
+  const rise=i>=0?new Date(data.daily.sunrise[i]).getTime():new Date().setHours(6,0);
+  const set=i>=0?new Date(data.daily.sunset[i]).getTime():new Date().setHours(17,30);
+  const h=36e5;
+  if(Math.abs(n-rise)<h*.75)return'dawn';
+  if(Math.abs(n-set)<h*.75)return'dusk';
+  return n>rise&&n<set?'day':'night';
+}
+const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+
+function paint(){
+  let p=phase(), k=data?toKind(data.current.weather_code):'clear';
+  if(preview>=0){p=Object.keys(skies)[preview%4];k=Object.keys(icons)[preview%6];}
+  const c=(k==='clear'?skies:grey)[p];
+  $('sky').style.background=`linear-gradient(${c[0]},${c[1]})`;
+  if(k!==kind||p!==paint.p){kind=k;paint.p=p;makeParticles();}
+}
+function calendar(){
+  const t=new Date(), y=t.getFullYear(), m=t.getMonth();
+  let h=`<caption>${y}年${m+1}月</caption><tr>`+[...W].map((w,i)=>`<th class="${i==0?'sun':i==6?'sat':''}">${w}</th>`).join('')+'</tr><tr>';
+  h+='<td></td>'.repeat(new Date(y,m,1).getDay());
+  for(let d=1,last=new Date(y,m+1,0).getDate();d<=last;d++){
+    const x=new Date(y,m,d), w=x.getDay();
+    const c=(w==0||holidays[key(x)]?'sun':w==6?'sat':'')+(d==t.getDate()?' today':'');
+    h+=`<td class="${c}"><span>${d}</span></td>`+(w==6&&d<last?'</tr><tr>':'');
+  }
+  $('cal').innerHTML=h+'</tr>';
+  $('holiday').textContent=holidays[key(t)]||'';
+}
+function tick(){
+  const d=new Date();
+  $('clock').textContent=d.getHours()+':'+String(d.getMinutes()).padStart(2,'0');
+  if(key(d)!==lastDay){lastDay=key(d);$('date').textContent=`${d.getMonth()+1}月${d.getDate()}日（${W[d.getDay()]}）`;calendar();if(data)show();}
+  paint();
+}
+function show(){
+  const c=data.current, D=data.daily, k=toKind(c.weather_code);
+  $('now').textContent=`${icons[k]} ${names[k]} ${Math.round(c.temperature_2m)}℃`;
+  const at=new Date(data.fetched);
+  $('place').textContent=`${pos.name}　${at.getHours()}:${String(at.getMinutes()).padStart(2,'0')}更新　Open-Meteo`;
+  const s=Math.max(0,D.time.indexOf(key(new Date())));
+  $('week').innerHTML=D.time.slice(s,s+5).map((t,j)=>{
+    const i=s+j;
+    return `<div>${j?W[new Date(t+'T00:00').getDay()]:'今日'}<b>${icons[toKind(D.weather_code[i])]}</b>${Math.round(D.temperature_2m_max[i])}°/${Math.round(D.temperature_2m_min[i])}°<br>☂${D.precipitation_probability_max[i]??'-'}%</div>`;
+  }).join('');
+}
+async function weather(){
+  try{
+    const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pos.lat}&longitude=${pos.lon}&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=7`);
+    if(!r.ok)throw 0;
+    data=await r.json();data.fetched=Date.now();save('wx',data);show();paint();
+  }catch(e){
+    if(data)show();else $('now').textContent='天気を取得できません。Wi-Fiを確認してください';
+  }
+}
+
+const cv=$('fx'), g=cv.getContext('2d');let ps=[];
+function makeParticles(){
+  cv.width=innerWidth;cv.height=innerHeight;
+  const star=kind==='clear'&&paint.p==='night';
+  const n={rain:90,thunder:120,snow:70,cloud:9,fog:14}[kind]||(star?60:0);
+  ps=Array.from({length:n},()=>({x:Math.random()*cv.width,y:Math.random()*cv.height,r:Math.random()}));
+}
+function draw(){
+  const w=cv.width,h=cv.height;g.clearRect(0,0,w,h);
+  if(kind==='clear'&&paint.p!=='night'){
+    const y=paint.p==='day'?40:h-60;
+    const s=g.createRadialGradient(w*.46,y,0,w*.46,y,140);
+    s.addColorStop(0,'rgba(255,230,150,.75)');s.addColorStop(1,'rgba(255,200,100,0)');
+    g.fillStyle=s;g.fillRect(0,0,w,h);
+  }
+  for(const p of ps){
+    if(kind==='rain'||kind==='thunder'){
+      g.fillStyle='rgba(200,225,255,.45)';g.fillRect(p.x,p.y,1,10+p.r*10);p.y+=14+p.r*10;
+    }else if(kind==='cloud'||kind==='fog'){
+      g.fillStyle='rgba(255,255,255,.05)';g.beginPath();g.ellipse(p.x,p.y*(kind==='fog'?1:.5),70+p.r*90,22+p.r*25,0,0,7);g.fill();
+      p.x+=.3+p.r*.4;if(p.x>w+160)p.x=-160;continue;
+    }else{
+      g.fillStyle=`rgba(255,255,255,${.3+p.r*.6})`;g.beginPath();g.arc(p.x,p.y,.5+p.r*(kind==='snow'?3:1),0,7);g.fill();
+      if(kind==='snow'){p.y+=.6+p.r;p.x+=Math.sin(p.y/30)*.4;}
+    }
+    if(p.y>h){p.y=-20;p.x=Math.random()*w;}
+  }
+  if(kind==='thunder'&&Math.random()<.004){g.fillStyle='rgba(255,255,255,.35)';g.fillRect(0,0,w,h);}
+}
+setInterval(draw,50);
+addEventListener('resize',makeParticles);
+$('clock').onclick=()=>{preview=preview>=11?-1:preview+1;paint();};
+
+const old=load('wx');if(old){data=old;show();}
+holidays=load('hol')||{};
+fetch('https://holidays-jp.github.io/api/v1/date.json').then(r=>r.json()).then(j=>{holidays=j;save('hol',j);calendar();}).catch(()=>{});
+tick();setInterval(tick,1000);
+weather();setInterval(weather,18e5);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick();weather();}});
+if(navigator.geolocation)navigator.geolocation.getCurrentPosition(p=>{
+  pos={lat:p.coords.latitude.toFixed(3),lon:p.coords.longitude.toFixed(3),name:'現在地'};weather();
+},()=>{});
+</script>
+</body>
+</html>
