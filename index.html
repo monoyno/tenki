@@ -184,7 +184,7 @@ const old=load('wx');if(old){data=old;show();}
 holidays=load('hol')||{};
 fetch('https://holidays-jp.github.io/api/v1/date.json').then(r=>r.json()).then(j=>{holidays=j;save('hol',j);calendar();}).catch(()=>{});
 tick();setInterval(tick,1000);
-weather();setInterval(weather,18e5);
+weather();setInterval(weather,3e5);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick();weather();}});
 if(navigator.geolocation)navigator.geolocation.getCurrentPosition(p=>{
   pos={lat:p.coords.latitude.toFixed(3),lon:p.coords.longitude.toFixed(3),name:'現在地'};weather();
